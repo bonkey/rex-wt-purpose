@@ -136,6 +136,19 @@ git init -q --bare "$origin"
 git -C "$SOURCE_REPO" push -q "$origin" HEAD:refs/pull/41/head
 git -C "$primary" remote add origin https://github.com/acme/repo.git
 git -C "$primary" config "url.file://$origin.insteadOf" https://github.com/acme/repo.git
+
+reject_pr_conflict() {
+  if run_worker 'https://github.com/acme/repo/pull/41' default '' true; then return 1; fi
+  jq -es 'all(.[0] != "new") and any(.[0] == "run" and (.[-2] | contains("differs from the pull request head")))' \
+    "$FIXTURE_LOG/rex.jsonl" >/dev/null
+}
+
+git -C "$primary" branch review/feature main
+TIMEFORMAT='PASS conflicting local PR branch (%Rs)'
+time reject_pr_conflict
+[[ $(git -C "$primary" log -1 --format=%s refs/heads/review/feature) == main ]]
+git -C "$primary" branch -D review/feature >/dev/null
+
 printf '' > "$FIXTURE_LOG/provider.jsonl"
 verify_url 'https://github.com/acme/repo/pull/41' 'review/feature' 'Pull request title'
 pr_path=$(cat "$FIXTURE_LOG/worktree")
@@ -144,6 +157,13 @@ PR_TITLE= verify_url 'https://github.com/acme/repo/pull/41' 'review/feature' 'ht
 [[ $(cat "$FIXTURE_LOG/worktree") == "$pr_path" ]]
 jq -es 'length == 2 and all(.[0] == "gh")' "$FIXTURE_LOG/provider.jsonl" >/dev/null
 printf '%s\n' 'PASS PR head fetch, checkout reuse, title fallback and slug bypass'
+
+git -C "$SOURCE_REPO" commit --allow-empty -qm 'Updated PR head'
+git -C "$SOURCE_REPO" push -q "$origin" HEAD:refs/pull/41/head
+TIMEFORMAT='PASS stale linked PR checkout (%Rs)'
+time reject_pr_conflict
+[[ $(git -C "$pr_path" log -1 --format=%s HEAD) == linked ]]
+[[ $(git -C "$pr_path" branch --show-current) == review/feature ]]
 
 export PRIMARY_SESSION=''
 CHECK_COMMAND=yes run_worker 'Check template' default \

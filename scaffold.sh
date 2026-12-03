@@ -60,7 +60,7 @@ trim_title() {
 
 json_string() { jq -r "$2 | strings" 2>/dev/null <<<"$1"; }
 
-ticket_id= ticket_title= ticket_body= pr_url= pr_branch= pr_repo= missing_title=
+ticket_id= ticket_title= ticket_body= pr_url= pr_branch= pr_repo= pr_head= missing_title=
 resolve_url() {
   local url=$1 json='' from_api='' linear_slug=''
   local linear='^https?://linear\.app/[^/]+/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)(/([^/?#]+))?([/?#].*)?$'
@@ -183,16 +183,29 @@ fetch_pr_branch() {
      "$(printf '%s' "$pr_repo" | tr '[:upper:]' '[:lower:]')" ]] ||
     fail 'The pull request repository does not match origin.'
   branch=$pr_branch
-  git check-ref-format --branch "$branch" >/dev/null 2>&1 ||
+  [[ "$branch" != -* ]] && git check-ref-format "refs/heads/$branch" >/dev/null 2>&1 ||
     fail 'Could not resolve a valid pull request head branch. Check gh authentication.'
-  if ! git show-ref --verify --quiet "refs/heads/$branch"; then
-    GIT_TERMINAL_PROMPT=0 git fetch --no-tags origin "refs/pull/$ticket_id/head:refs/heads/$branch" \
-      >/dev/null 2>>"$log" || fail 'Git could not fetch the pull request head from origin.'
+
+  # A separate ref gives each scaffold its own fetch result without changing FETCH_HEAD.
+  local fetched_ref="refs/rex-wt-purpose/${log##*/}" local_head
+  GIT_TERMINAL_PROMPT=0 git fetch --no-tags --no-prune --no-write-fetch-head --refmap= \
+    origin "refs/pull/$ticket_id/head:$fetched_ref" >/dev/null 2>>"$log" ||
+    fail 'Git could not fetch the pull request head from origin.'
+  pr_head=$(git rev-parse --verify --quiet "$fetched_ref^{commit}") || pr_head=
+  git update-ref -d "$fetched_ref" 2>>"$log" || warn 'Could not delete the temporary pull request ref.'
+  [[ -n "$pr_head" ]] || fail 'Git could not resolve the fetched pull request commit.'
+
+  if local_head=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}"); then
+    [[ "$local_head" == "$pr_head" ]] ||
+      fail "Local branch $branch differs from the pull request head. The existing branch was kept."
+  else
+    git branch -- "$branch" "$pr_head" >>"$log" 2>&1 ||
+      fail 'Git could not create the pull request branch.'
   fi
 }
 
 create_checkout() {
-  local result path next_path number
+  local result path= next_path number
   local base=HEAD
   if [[ -z "$pr_url" && "$base_mode" != current ]]; then
     base=$(default_base) || fail 'No base commit exists in this repository.'
@@ -212,29 +225,33 @@ create_checkout() {
   else
     if [[ -n "$pr_url" ]]; then
       fetch_pr_branch
-      if path=$(worktree_path "$branch"); then
-        checkout=$(canonical_path "$path") || fail 'Could not open the existing pull request checkout.'
-        return
+      path=$(worktree_path "$branch") || path=
+    fi
+    if [[ -z "$path" ]]; then
+      path="$primary.${branch//\//-}"
+      next_path=$path
+      number=2
+      while [[ -e "$next_path" || -L "$next_path" ]]; do
+        next_path="$path-$number"
+        number=$((number + 1))
+      done
+      if [[ -n "$pr_url" ]]; then
+        git worktree add -- "$next_path" "$branch" >>"$log" 2>&1 ||
+          fail 'Git could not check out the pull request branch.'
+      else
+        git worktree add -b "$branch" -- "$next_path" "$base" >>"$log" 2>&1 ||
+          fail 'Git could not create the worktree.'
       fi
+      path=$next_path
     fi
-    path="$primary.${branch//\//-}"
-    next_path=$path
-    number=2
-    while [[ -e "$next_path" || -L "$next_path" ]]; do
-      next_path="$path-$number"
-      number=$((number + 1))
-    done
-    if [[ -n "$pr_url" ]]; then
-      git worktree add -- "$next_path" "$branch" >>"$log" 2>&1 ||
-        fail 'Git could not check out the pull request branch.'
-    else
-      git worktree add -b "$branch" -- "$next_path" "$base" >>"$log" 2>&1 ||
-        fail 'Git could not create the worktree.'
-    fi
-    path=$next_path
   fi
   [[ -n "$branch" && -n "$path" ]] && checkout=$(canonical_path "$path") ||
-    fail 'Could not identify the newly created checkout.'
+    fail 'Could not identify the worktree checkout.'
+  if [[ -n "$pr_head" ]]; then
+    [[ $(git -C "$checkout" symbolic-ref --quiet HEAD 2>>"$log") == "refs/heads/$branch" &&
+       $(git -C "$checkout" rev-parse --verify HEAD 2>>"$log") == "$pr_head" ]] ||
+      fail 'The checkout no longer matches the pull request head. The checkout was kept.'
+  fi
 }
 
 full_id() {
