@@ -6,6 +6,28 @@ PROJECT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 scratch=${HORNED_SCRATCH:-"$PROJECT"}
 mkdir -p "$scratch"
 scratch=$(cd "$scratch" && pwd -P)
+# Resolve a real Python interpreter before HOME and PATH become hermetic. On a
+# mise host `command -v python3` is a shim to the mise binary; linking that into
+# the test PATH makes the cleanup terminal load the host's mise config, which
+# fails when the config is untrusted. Ask the host interpreter for its own path,
+# falling back to standard locations, so the suite never invokes a mise shim.
+resolve_python3() {
+  local candidate resolved
+  for candidate in "$(command -v python3 2>/dev/null || true)" \
+    /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
+    [[ -n "$candidate" && -x "$candidate" ]] || continue
+    resolved=$("$candidate" -c 'import sys; print(sys.executable)' 2>/dev/null) || continue
+    [[ -n "$resolved" && -x "$resolved" ]] || continue
+    [[ "$(basename "$resolved")" != mise ]] || continue
+    printf '%s\n' "$resolved"
+    return 0
+  done
+  return 1
+}
+if ! real_python3=$(resolve_python3); then
+  printf 'Could not find a real python3 interpreter (is only a mise shim available?)\n' >&2
+  exit 1
+fi
 test_dir=$(mktemp -d "$scratch/.rex-wt-purpose-check.XXXXXX")
 finish() {
   local status=$?
@@ -24,9 +46,10 @@ export HOME="$test_dir/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 mkdir -p "$HOME" "$test_dir/plugins" "$test_dir/bin"
 ln -s "$PROJECT" "$test_dir/plugins/rex-wt-purpose"
 ln -s "$PROJECT/tests/fixtures/rex" "$test_dir/bin/rex"
-for tool in jq git python3; do
+for tool in jq git; do
   ln -s "$(command -v "$tool")" "$test_dir/bin/$tool"
 done
+ln -s "$real_python3" "$test_dir/bin/python3"
 "${LUA_BIN:-lua}" "$PROJECT/tests/action.lua" "$test_dir/plugins" "$PROJECT/README.md"
 
 export PATH="$test_dir/bin:/usr/bin:/bin"
