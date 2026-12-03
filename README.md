@@ -26,7 +26,7 @@ The server needs Bash, Git with `git worktree list --porcelain -z`, jq, and curl
 - **Worktrunk** (`wt`) handles checkout creation and removal with its hooks when available. Preapprove trusted project hooks in Worktrunk before using this action. If Worktrunk requires hook approval during cleanup, the checkout stays in place. Git handles checkouts when `wt` is absent.
 - **Linear** uses `LINEAR_API_KEY` for issue details and can get a title from a URL with a title slug.
 - **Jira** uses `JIRA_USER` and `JIRA_API_TOKEN` to look up `/browse/KEY-123` links on the HTTPS origin set in the Rex server's `JIRA_ORIGIN`, for example `https://jira.example.com`. Include the port in `JIRA_ORIGIN` if it appears in the links.
-- **GitHub** uses an authenticated `gh` for issue and PR details. Git fallback for PRs requires a matching GitHub `origin` and Git credentials if the remote needs them. It fetches the PR head on each request and reuses a same-named local branch only if the commit matches. A conflict keeps the branch and reports an error. Worktrunk can resolve PRs directly.
+- **GitHub** uses an authenticated `gh` for issue and PR details. Git fallback for PRs requires a matching GitHub `origin` and Git credentials if the remote needs them. It fetches the PR head on each request and reuses a same-named local branch only if the commit matches. A conflict keeps the branch and reports an error, and so does a PR head branch checked out in the primary checkout, which never hosts a PR session. Worktrunk can resolve PRs directly.
 
 Credentials and provider binaries must be available to the Rex server. The selected agent command runs in the new terminal and needs its own executable on that terminal's PATH.
 
