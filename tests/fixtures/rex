@@ -1,0 +1,69 @@
+#!/bin/bash
+set -eu
+jq -cn '$ARGS.positional' --args -- "$@" >> "$FIXTURE_LOG/rex.jsonl"
+case "$1 ${2:-}" in
+  'ls --json')
+    jq -cn --arg unrelated "$UNRELATED_SESSION" --arg source "$SOURCE_SESSION" --arg primary "$PRIMARY_SESSION" \
+      '{sessions: ([$unrelated, $source, $primary] | map(select(length > 0) | {session_id: ., label: "primary repo"}))}'
+    ;;
+  'block ls')
+    [[ "$4" == "$NEW_SESSION" ]] || exit 97
+    echo "$AGENT_BLOCK"
+    ;;
+  'api call')
+    if [[ "$5" == session.list_blocks ]]; then
+      case "$4" in
+        "$UNRELATED_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000001"}]}' ;;
+        "$SOURCE_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000002"}]}' ;;
+        "$PRIMARY_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000003"}]}' ;;
+        *) exit 3 ;;
+      esac
+    else
+      [[ "$5" == com.superlogical.terminal.pwd ]] || exit 97
+      case "$4" in
+        "$UNRELATED_SESSION") jq -cn --arg cwd "$UNRELATED_REPO" '{pwd: $cwd}' ;;
+        "$SOURCE_SESSION") jq -cn --arg cwd "$SOURCE_REPO" '{pwd: $cwd}' ;;
+        "$PRIMARY_SESSION")
+          jq -cn --arg cwd "$PRIMARY_CWD" '{pwd: ("file://localhost" + ($cwd | @uri | gsub("%2F"; "/")))}' ;;
+        *) exit 3 ;;
+      esac
+    fi
+    ;;
+  'session move'|'block close') ;;
+  new\ *)
+    printf '%s\n' "$4" > "$FIXTURE_LOG/worktree"
+    if [[ ${START_FAIL:-} == yes ]]; then exit 1; fi
+    if [[ ${DIRTY:-} == untracked ]]; then touch "$4/untracked"; fi
+    if [[ ${DIRTY:-} == unstaged ]]; then printf '%s\n' changed >> "$4/tracked"; fi
+    if [[ ${DIRTY:-} == staged ]]; then
+      printf '%s\n' changed >> "$4/tracked"
+      git -C "$4" add tracked
+    fi
+    if [[ ${IGNORED:-} == yes ]]; then touch "$4/ignored"; fi
+    shift 4
+    while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+    if [[ ${CHECK_COMMAND:-} == yes ]]; then
+      shift
+      (cd "$(cat "$FIXTURE_LOG/worktree")" && "$@") > "$FIXTURE_LOG/agent"
+    fi
+    jq -cn --arg session "$NEW_SESSION" '{session_id: $session, window_id: "window:01a10000-0000-7000-8000-000000000004"}'
+    ;;
+  'wait --json')
+    case "${WAIT_RESULT:-success}" in
+      success) echo '{"exit_code":0}' ;;
+      nonzero) echo '{"exit_code":2,"error":"exit status 2"}'; exit 2 ;;
+      failed) exit 3 ;;
+      ambiguous) echo '{"status":"closed"}'; exit 1 ;;
+      *) exit 98 ;;
+    esac
+    ;;
+  'run -s')
+    cwd=$5
+    shift
+    while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+    shift
+    if [[ "$cwd" != "$(cat "$FIXTURE_LOG/worktree")" ]]; then exit 0; fi
+    (cd "$cwd" && CHECKOUT_UNDER_TEST="$cwd" python3 "$PROJECT/tests/fixtures/cleanup_terminal.py" "$@") > "$FIXTURE_LOG/cleanup"
+    ;;
+  *) exit 99 ;;
+esac
