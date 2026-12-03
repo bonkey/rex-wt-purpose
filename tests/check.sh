@@ -172,7 +172,7 @@ verify_cleanup() {
         .[0] == ["wait","--json","-s",$session,$block] and .[1][0:4] == ["run","-s",$session,"-c"] and
         .[2] == ["block","close","-s",$session,$block]
       ' "$FIXTURE_LOG/rex.jsonl" >/dev/null ;;
-    declined)
+    declined|refused)
       [[ -d "$checkout" ]]
       [[ $(grep -oF '[Y/n]' "$FIXTURE_LOG/cleanup" | wc -l | tr -d ' ') == 1 ]]
       jq -es 'all(.[1] != "close")' "$FIXTURE_LOG/rex.jsonl" >/dev/null ;;
@@ -213,7 +213,13 @@ printf '%s\n' 'PASS invalid metadata and launch failure preserve the checkout'
 ln -s "$PROJECT/tests/fixtures/provider" "$test_dir/bin/wt"
 TIMEFORMAT='PASS Worktrunk workflow (%Rs)'
 time verify_cleanup 'Worktrunk workflow' removed
-jq -es 'map(select(.[0] == "wt") | .[3]) == ["switch","remove"]' "$FIXTURE_LOG/provider.jsonl" >/dev/null
+jq -es 'map(select(.[0] == "wt")) |
+  length == 2 and .[0][3] == "switch" and .[1][3:] == ["remove","--no-delete-branch","--foreground"]' \
+  "$FIXTURE_LOG/provider.jsonl" >/dev/null
 printf '%s\n' 'PASS Worktrunk creation and branch-retaining removal'
+
+TIMEFORMAT='PASS Worktrunk hook approval refusal (%Rs)'
+time WT_REQUIRE_APPROVAL=yes verify_cleanup 'Worktrunk requires approval' refused
+grep -qF 'Could not remove the worktree.' "$FIXTURE_LOG/cleanup"
 
 printf '%s\n' 'All Rex worktree tests passed.'

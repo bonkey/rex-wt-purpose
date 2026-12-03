@@ -23,7 +23,7 @@ Run `rex config reload`. Search for **Worktree from purpose** in the command pal
 The server needs Bash, Git with `git worktree list --porcelain -z`, jq, and curl on its PATH. Detached exec locates the Rex CLI in `REX_BIN_DIR` when the variable is available, then through the server's PATH. If Rex is only on PATH inside Rex terminals, copy the `REX_BIN_DIR` value from a terminal into the server's startup environment or add that directory to its PATH.
 
 - **Swift and Apple Intelligence** run the bundled Foundation Models backend on a Mac with a compatible SDK and Apple Intelligence enabled. The worker falls back to a slug derived from the purpose when the backend fails or gives an empty result.
-- **Worktrunk** (`wt`) handles checkout creation and removal with its hooks when available. Preapprove any trusted creation hooks in Worktrunk before running this detached action. Git handles checkouts when `wt` is absent.
+- **Worktrunk** (`wt`) handles checkout creation and removal with its hooks when available. Preapprove trusted project hooks in Worktrunk before using this action. If Worktrunk requires hook approval during cleanup, the checkout stays in place. Git handles checkouts when `wt` is absent.
 - **Linear** uses `LINEAR_API_KEY` for issue details and can get a title from a URL with a title slug.
 - **Jira** uses `JIRA_USER` and `JIRA_API_TOKEN` to look up `/browse/KEY-123` links on the HTTPS origin set in the Rex server's `JIRA_ORIGIN`, for example `https://jira.example.com`. Include the port in `JIRA_ORIGIN` if it appears in the links.
 - **GitHub** uses an authenticated `gh` for issue and PR details. Git fallback for PRs requires a matching GitHub `origin` and Git credentials if the remote needs them. Worktrunk can resolve PRs directly.

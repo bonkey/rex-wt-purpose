@@ -46,7 +46,11 @@ case "$name" in
         jq -cn --arg path "$checkout" --arg branch "$7" '{path:$path,branch:$branch}'
         ;;
       remove)
-        [[ "$2 $3 $4" == '--no-delete-branch --foreground --yes' ]]
+        [[ "$*" == 'remove --no-delete-branch --foreground' && ! -t 0 ]]
+        if [[ ${WT_REQUIRE_APPROVAL:-} == yes ]]; then
+          echo 'Cannot prompt for approval in non-interactive environment' >&2
+          exit 1
+        fi
         git -C "$SOURCE_REPO" worktree remove -- "$cwd"
         ;;
       *) exit 99 ;;

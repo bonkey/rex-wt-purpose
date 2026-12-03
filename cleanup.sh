@@ -51,7 +51,8 @@ cd -- "$primary" || exit 1
 if command -v wt >/dev/null; then
   # The checkout path is already verified. Target the current worktree from that path
   # so a similarly named branch cannot shadow it.
-  remove=(wt -C "$checkout" remove --no-delete-branch --foreground --yes)
+  # Worktrunk still requires its own project hook approvals.
+  remove=(wt -C "$checkout" remove --no-delete-branch --foreground)
 else
   remove=(git worktree remove -- "$checkout")
 fi
