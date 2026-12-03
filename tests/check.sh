@@ -82,7 +82,8 @@ printf '%s\n' 'PASS shell session, collisions, default base, placement and label
 
 unset WTP_SLUG_COMMAND
 for fixture in swift gh curl; do ln -s "$PROJECT/tests/fixtures/provider" "$test_dir/bin/$fixture"; done
-export LINEAR_API_KEY=stub JIRA_USER=stub JIRA_API_TOKEN=stub
+export LINEAR_API_KEY=stub JIRA_USER=stub-user JIRA_API_TOKEN=stub-token
+export JIRA_ORIGIN=https://jira.example.invalid
 
 MODEL_RESULT=slug WTP_BRANCH_PREFIX= run_worker 'Warm the cache' current '' true
 checkout=$(cat "$FIXTURE_LOG/worktree")
@@ -102,6 +103,28 @@ verify_url() {
 verify_url 'https://linear.app/acme/issue/XY-99/ignore-this-title' 'feat/XY-99-linear-api-title' 'Linear API title'
 verify_url 'https://linear.app/acme/issue/XY-98/url-slug-fallback' 'feat/XY-98-url-slug-fallback' 'url slug fallback'
 verify_url 'https://jira.example.invalid/browse/ABC-123' 'feat/ABC-123-jira-api-title' 'Jira API title'
+jq -es 'any(. == ["curl","-q","-fsS","--max-time","10","-u","stub-user:stub-token",
+  "https://jira.example.invalid/rest/api/3/issue/ABC-123?fields=summary,description"])' \
+  "$FIXTURE_LOG/provider.jsonl" >/dev/null
+
+reject_jira_url() {
+  : > "$FIXTURE_LOG/provider.jsonl"
+  if JIRA_ORIGIN="$1" run_worker "$2" default '' true; then return 1; fi
+  [[ ! -s "$FIXTURE_LOG/provider.jsonl" ]]
+  jq -es 'all(.[0] != "new") and any(.[0] == "run" and (.[-2] | contains("JIRA_ORIGIN")))' \
+    "$FIXTURE_LOG/rex.jsonl" >/dev/null
+}
+while IFS='|' read -r jira_origin url; do
+  TIMEFORMAT="PASS Jira origin boundary for $url (%Rs)"
+  time reject_jira_url "$jira_origin" "$url"
+done <<'JIRA_CASES'
+https://jira.example.invalid|https://other.example.invalid/browse/ABC-123
+https://jira.example.invalid|https://jira.example.invalid.other.example.invalid/browse/ABC-123
+https://jira.example.invalid|https://jira.example.invalid:8443/browse/ABC-123
+https://jira.example.invalid|http://jira.example.invalid/browse/ABC-123
+|https://jira.example.invalid/browse/ABC-123
+JIRA_CASES
+
 verify_url 'https://github.com/acme/repo/issues/42' 'feat/42-github-issue-title' 'GitHub issue title'
 verify_url 'https://example.invalid/page' 'feat/page-title' 'Page title'
 if run_worker 'https://example.invalid/no-title' default '' true; then exit 1; fi

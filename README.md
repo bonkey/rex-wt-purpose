@@ -25,7 +25,7 @@ The server needs Bash, Git with `git worktree list --porcelain -z`, jq, and curl
 - **Swift and Apple Intelligence** run the bundled Foundation Models backend on a Mac with a compatible SDK and Apple Intelligence enabled. The worker falls back to a slug derived from the purpose when the backend fails or gives an empty result.
 - **Worktrunk** (`wt`) handles checkout creation and removal with its hooks when available. Preapprove any trusted creation hooks in Worktrunk before running this detached action. Git handles checkouts when `wt` is absent.
 - **Linear** uses `LINEAR_API_KEY` for issue details and can get a title from a URL with a title slug.
-- **Jira** uses `JIRA_USER` and `JIRA_API_TOKEN` to look up `/browse/KEY-123` links. Use links from trusted Jira hosts, because the plugin sends those credentials to the host in the URL.
+- **Jira** uses `JIRA_USER` and `JIRA_API_TOKEN` to look up `/browse/KEY-123` links on the HTTPS origin set in the Rex server's `JIRA_ORIGIN`, for example `https://jira.example.com`. Include the port in `JIRA_ORIGIN` if it appears in the links.
 - **GitHub** uses an authenticated `gh` for issue and PR details. Git fallback for PRs requires a matching GitHub `origin` and Git credentials if the remote needs them. Worktrunk can resolve PRs directly.
 
 Credentials and provider binaries must be available to the Rex server. The selected agent command runs in the new terminal and needs its own executable on that terminal's PATH.

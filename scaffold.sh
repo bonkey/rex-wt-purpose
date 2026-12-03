@@ -65,7 +65,7 @@ resolve_url() {
   local url=$1 json='' from_api='' linear_slug=''
   local linear='^https?://linear\.app/[^/]+/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)(/([^/?#]+))?([/?#].*)?$'
   local github='^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([0-9]+)([/?#].*)?$'
-  local jira='^https?://([A-Za-z0-9.-]+(:[0-9]+)?)/browse/([A-Za-z][A-Za-z0-9]*-[0-9]+)([/?#].*)?$'
+  local jira='^(https?://[A-Za-z0-9.-]+(:[0-9]+)?)/browse/([A-Za-z][A-Za-z0-9]*-[0-9]+)([/?#].*)?$'
   if [[ "$url" =~ $linear ]]; then
     ticket_id=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:lower:]' '[:upper:]')
     linear_slug=${BASH_REMATCH[3]}
@@ -98,11 +98,15 @@ resolve_url() {
       missing_title='gh is unavailable to the Rex server'
     fi
   elif [[ "$url" =~ $jira ]]; then
-    local host=${BASH_REMATCH[1]}
+    local link_origin=${BASH_REMATCH[1]} jira_origin=${JIRA_ORIGIN:-}
     ticket_id=$(printf '%s' "${BASH_REMATCH[3]}" | tr '[:lower:]' '[:upper:]')
-    if [[ -n "${JIRA_USER:-}" && -n "${JIRA_API_TOKEN:-}" ]]; then
-      json=$(curl -fsS --max-time 10 -u "$JIRA_USER:$JIRA_API_TOKEN" \
-        "https://$host/rest/api/3/issue/$ticket_id?fields=summary,description" 2>/dev/null) || json=''
+    jira_origin=${jira_origin%/}
+    if [[ "$jira_origin" != https://* || "$link_origin" != "$jira_origin" ]]; then
+      missing_title='The Jira link must match the HTTPS origin configured in JIRA_ORIGIN.'
+    elif [[ -n "${JIRA_USER:-}" && -n "${JIRA_API_TOKEN:-}" ]]; then
+      # Ignore curl config so it cannot change redirect or TLS behavior for this lookup.
+      json=$(curl -q -fsS --max-time 10 -u "$JIRA_USER:$JIRA_API_TOKEN" \
+        "$jira_origin/rest/api/3/issue/$ticket_id?fields=summary,description" 2>/dev/null) || json=''
       ticket_title=$(json_string "$json" '.fields.summary')
       ticket_body=$(json_string "$json" '[.fields.description | .. | .text? | strings] | join(" ")')
     else
