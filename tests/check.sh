@@ -88,6 +88,17 @@ jq -es --arg primary "$PRIMARY_SESSION" --arg session "$NEW_SESSION" '
 ' "$FIXTURE_LOG/rex.jsonl" >/dev/null
 printf '%s\n' 'PASS shell session, collisions, untracked default base, placement and label merge'
 
+state_dir="$HOME/.local/state/rex/rex-wt-purpose"
+touch -t 202001010000 "$state_dir/scaffold.expired" "$state_dir/unrelated.expired"
+touch "$state_dir/scaffold.recent"
+mkdir "$state_dir/scaffold.directory"
+touch -t 202001010000 "$state_dir/scaffold.directory"
+run_worker 'Prune logs' default '' true
+[[ ! -e "$state_dir/scaffold.expired" ]] || exit 1
+[[ -f "$state_dir/scaffold.recent" && -f "$state_dir/unrelated.expired" && -d "$state_dir/scaffold.directory" ]] || exit 1
+[[ $(find "$state_dir" -type f -name 'scaffold.*' -newer "$state_dir/scaffold.recent" | wc -l | tr -d ' ') == 1 ]] || exit 1
+printf '%s\n' 'PASS scaffold log pruning keeps recent logs and the current log'
+
 unset WTP_SLUG_COMMAND
 for fixture in swift gh curl; do ln -s "$PROJECT/tests/fixtures/provider" "$test_dir/bin/$fixture"; done
 export LINEAR_API_KEY=stub JIRA_USER=stub-user JIRA_API_TOKEN=stub-token
@@ -109,11 +120,29 @@ verify_url() {
   jq -e --arg title "$title" '.purpose == $title' "$label_file" >/dev/null
 }
 verify_url 'https://linear.app/acme/issue/XY-99/ignore-this-title' 'feat/XY-99-linear-api-title' 'Linear API title'
-verify_url 'https://linear.app/acme/issue/XY-98/url-slug-fallback' 'feat/XY-98-url-slug-fallback' 'url slug fallback'
-verify_url 'https://jira.example.invalid/browse/ABC-123' 'feat/ABC-123-jira-api-title' 'Jira API title'
-jq -es 'any(. == ["curl","-q","-fsS","--max-time","10","-u","stub-user:stub-token",
-  "https://jira.example.invalid/rest/api/3/issue/ABC-123?fields=summary,description"])' \
+[[ $(cat "$FIXTURE_LOG/curl-config") == 'header = "Authorization: stub"' ]] || exit 1
+jq -es 'map(select(.[0] == "curl")) | length == 1 and
+  (.[0] | (index(["-K","-"]) != null) and all(.[]; . != "stub" and (contains("Authorization") | not)))' \
   "$FIXTURE_LOG/provider.jsonl" >/dev/null
+: > "$FIXTURE_LOG/provider.jsonl"
+verify_url 'https://linear.app/acme/issue/XY-98/url-slug-fallback' 'feat/XY-98-url-slug-fallback' 'url slug fallback'
+: > "$FIXTURE_LOG/provider.jsonl"
+JIRA_API_TOKEN='stub"to\ken' verify_url 'https://jira.example.invalid/browse/ABC-123' 'feat/ABC-123-jira-api-title' 'Jira API title'
+[[ $(cat "$FIXTURE_LOG/curl-config") == 'user = "stub-user:stub\"to\\ken"' ]] || exit 1
+jq -es 'map(select(.[0] == "curl")) == [["curl","-q","-fsS","--max-time","10","-K","-",
+  "https://jira.example.invalid/rest/api/3/issue/ABC-123?fields=summary,description"]]' \
+  "$FIXTURE_LOG/provider.jsonl" >/dev/null
+
+reject_jira_line_break() {
+  : > "$FIXTURE_LOG/provider.jsonl"
+  if JIRA_API_TOKEN=$'stub-token\nurl = "https://other.example.invalid"' \
+    run_worker 'https://jira.example.invalid/browse/ABC-123' default '' true; then return 1; fi
+  [[ ! -s "$FIXTURE_LOG/provider.jsonl" ]] || exit 1
+  jq -es 'all(.[0] != "new") and any(.[0] == "run" and (.[-2] | contains("line breaks")))' \
+    "$FIXTURE_LOG/rex.jsonl" >/dev/null
+}
+TIMEFORMAT='PASS Jira credentials with a line break are rejected (%Rs)'
+time reject_jira_line_break
 
 reject_jira_url() {
   : > "$FIXTURE_LOG/provider.jsonl"
@@ -146,6 +175,7 @@ done <<'ENTITY_CASES'
 Foo &amp; Bar &#39;x&#39; &quot;y&quot; &mdash; z|Foo & Bar 'x' "y" — z|feat/foo-bar-x-y-z
 &lt;a&gt; &apos;b&apos;&nbsp;&ndash; c|<a> 'b' – c|feat/a-b-c
 Dash &#x2014; &#X41;&#8212;&#66; end|Dash — A—B end|feat/dash-a-b-end
+Fix A &amp; B &#8211; Docs|Fix A & B – Docs|feat/fix-a-b-docs
 Once &amp;lt;b&amp;gt; &unknown; &#0; &#xD800;|Once &lt;b&gt; &unknown; &#0; &#xD800;|feat/once-lt-b-gt-unknown-0-xd800
 ENTITY_CASES
 if run_worker 'https://example.invalid/no-title' default '' true; then exit 1; fi
