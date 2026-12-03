@@ -19,6 +19,10 @@ case "$name" in
     esac
     ;;
   curl)
+    # Secrets arrive as a curl config on stdin. Record it so tests can check it.
+    case " $* " in
+      *' -K - '*) cat > "$FIXTURE_LOG/curl-config" ;;
+    esac
     case " $* " in
       *' https://api.linear.app/graphql '*)
         case " $* " in

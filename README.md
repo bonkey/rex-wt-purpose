@@ -28,7 +28,7 @@ The server needs Bash, Git with `git worktree list --porcelain -z`, jq, and curl
 - **Jira** uses `JIRA_USER` and `JIRA_API_TOKEN` to look up `/browse/KEY-123` links on the HTTPS origin set in the Rex server's `JIRA_ORIGIN`, for example `https://jira.example.com`. Include the port in `JIRA_ORIGIN` if it appears in the links.
 - **GitHub** uses an authenticated `gh` for issue and PR details. Git fallback for PRs requires a matching GitHub `origin` and Git credentials if the remote needs them. It fetches the PR head on each request and reuses a same-named local branch only if the commit matches. A conflict keeps the branch and reports an error, and so does a PR head branch checked out in the primary checkout, which never hosts a PR session. Worktrunk can resolve PRs directly.
 
-Credentials and provider binaries must be available to the Rex server. The selected agent command runs in the new terminal and needs its own executable on that terminal's PATH.
+Credentials and provider binaries must be available to the Rex server. The worker passes the Linear and Jira credentials to `curl` on standard input, so they never appear in its command line, and rejects credentials that contain a line break. The selected agent command runs in the new terminal and needs its own executable on that terminal's PATH.
 
 ## Behavior and keys
 
@@ -37,6 +37,7 @@ Credentials and provider binaries must be available to the Rex server. The selec
 3. For a new branch, the worker joins the configured prefix, any ticket key or GitHub issue number, and an ASCII slug of up to 40 characters. Local and `origin` collisions add `-2`, `-3`, and so on. The default base uses the available repository default ref, with HEAD as the fallback. A new branch has no upstream, even when its base is `origin`'s default branch. The Git fallback creates a sibling of the primary checkout.
 4. Rex opens a session labeled with the branch and starts the chosen command in the worktree. If a Rex session has a terminal in the primary checkout, the new session moves after the first such session. The worker stores the purpose in `~/.local/state/rex/labels/<full-session-id>.json` for rex-fm-title.
 5. After Rex confirms the command exited, a clean linked checkout gets one confirmation in a separate terminal. Enter or yes removes the checkout and keeps the branch. Declining, dismissing, or making changes keeps the checkout. When the checkout changed or could not be removed, the terminal keeps the message and its log path on screen until you press a key. The prompt mentions ignored files when present. The plain shell and the `offer_remove = false` setting skip cleanup.
+6. Each run writes a log to `~/.local/state/rex/rex-wt-purpose/scaffold.*`. The worker deletes these logs after 14 days.
 
 Optional bindings call the same action with the current branch as the base or with Claude's plan-mode argument removed from the selected command. A PR still uses its own head.
 

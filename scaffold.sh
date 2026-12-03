@@ -11,6 +11,8 @@ original_umask=$(umask)
 umask 077
 mkdir -p "$state" || exit 1
 log=$(mktemp "$state/scaffold.XXXXXX") || exit 1
+# Keep two weeks of scaffold logs. Each run writes a new one.
+find "$state" -maxdepth 1 -type f -name 'scaffold.*' -mmin +20160 ! -path "$log" -delete 2>/dev/null || true
 # Restrict state files without changing the project's checkout, hooks, or agent umask.
 umask "$original_umask"
 
@@ -105,11 +107,18 @@ decode_entities() {
   printf '%s' "$out$rest"
 }
 
+# Print one curl config line. Secrets go to curl on stdin (`-K -`), never in argv.
+# Line breaks would start a new config directive, so they are rejected.
+curl_config_line() {
+  [[ "$2" != *[$'\r\n']* ]] || return 1
+  printf '%s = "%s"\n' "$1" "$(printf '%s' "$2" | sed 's/[\\"]/\\&/g')"
+}
+
 json_string() { jq -r "$2 | strings" 2>/dev/null <<<"$1"; }
 
 ticket_id= ticket_title= ticket_body= pr_url= pr_branch= pr_repo= pr_head= missing_title=
 resolve_url() {
-  local url=$1 json='' from_api='' linear_slug=''
+  local url=$1 json='' from_api='' linear_slug='' config=''
   local linear='^https?://linear\.app/[^/]+/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)(/([^/?#]+))?([/?#].*)?$'
   local github='^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([0-9]+)([/?#].*)?$'
   local jira='^(https?://[A-Za-z0-9.-]+(:[0-9]+)?)/browse/([A-Za-z][A-Za-z0-9]*-[0-9]+)([/?#].*)?$'
@@ -117,10 +126,12 @@ resolve_url() {
     ticket_id=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:lower:]' '[:upper:]')
     linear_slug=${BASH_REMATCH[3]}
     if [[ -n "${LINEAR_API_KEY:-}" ]]; then
-      json=$(curl -fsS --max-time 10 https://api.linear.app/graphql \
-        -H "Authorization: $LINEAR_API_KEY" -H 'Content-Type: application/json' \
-        --data "$(jq -cn --arg id "$ticket_id" \
-          '{query:"query($id:String!){issue(id:$id){title description}}",variables:{id:$id}}')" 2>/dev/null) || json=''
+      config=$(curl_config_line header "Authorization: $LINEAR_API_KEY") &&
+        json=$(printf '%s\n' "$config" | curl -fsS --max-time 10 -K - https://api.linear.app/graphql \
+          -H 'Content-Type: application/json' \
+          --data "$(jq -cn --arg id "$ticket_id" \
+            '{query:"query($id:String!){issue(id:$id){title description}}",variables:{id:$id}}')" 2>/dev/null) ||
+        json=''
       from_api=$(trim_title "$(json_string "$json" '.data.issue.title')")
       ticket_body=$(json_string "$json" '.data.issue.description')
     else
@@ -151,9 +162,14 @@ resolve_url() {
     if [[ "$jira_origin" != https://* || "$link_origin" != "$jira_origin" ]]; then
       missing_title='The Jira link must match the HTTPS origin configured in JIRA_ORIGIN.'
     elif [[ -n "${JIRA_USER:-}" && -n "${JIRA_API_TOKEN:-}" ]]; then
-      # Ignore curl config so it cannot change redirect or TLS behavior for this lookup.
-      json=$(curl -q -fsS --max-time 10 -u "$JIRA_USER:$JIRA_API_TOKEN" \
-        "$jira_origin/rest/api/3/issue/$ticket_id?fields=summary,description" 2>/dev/null) || json=''
+      if config=$(curl_config_line user "$JIRA_USER:$JIRA_API_TOKEN"); then
+        # Ignore curl's default config so it cannot change redirect or TLS behavior for this lookup.
+        # The explicit stdin config carries only the credentials.
+        json=$(printf '%s\n' "$config" | curl -q -fsS --max-time 10 -K - \
+          "$jira_origin/rest/api/3/issue/$ticket_id?fields=summary,description" 2>/dev/null) || json=''
+      else
+        missing_title='JIRA_USER and JIRA_API_TOKEN must not contain line breaks.'
+      fi
       ticket_title=$(json_string "$json" '.fields.summary')
       ticket_body=$(json_string "$json" '[.fields.description | .. | .text? | strings] | join(" ")')
     else
