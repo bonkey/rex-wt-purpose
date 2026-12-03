@@ -1,0 +1,56 @@
+#!/bin/bash
+set -eu
+name=${0##*/}
+jq -cn '$ARGS.positional' --args -- "$name" "$@" >> "$FIXTURE_LOG/provider.jsonl"
+case "$name" in
+  swift)
+    [[ "$1" == "$PROJECT/slug.swift" ]]
+    cat > "$FIXTURE_LOG/model-prompt"
+    if [[ ${MODEL_RESULT:-none} == slug ]]; then echo '  Fix Cache / Warm Up! '; else exit 2; fi
+    ;;
+  gh)
+    case "$1 $3" in
+      'issue https://github.com/acme/repo/issues/42')
+        echo '{"title":"GitHub issue title","body":"Issue context"}' ;;
+      'pr https://github.com/acme/repo/pull/41')
+        jq -cn --arg title "${PR_TITLE-Pull request title}" '{title:$title, headRefName:"review/feature"}' ;;
+      *) exit 99 ;;
+    esac
+    ;;
+  curl)
+    case " $* " in
+      *' https://api.linear.app/graphql '*)
+        case " $* " in
+          *'"id":"XY-99"'*) echo '{"data":{"issue":{"title":"Linear API title","description":"Linear context"}}}' ;;
+          *'"id":"XY-98"'*) echo '{"data":{"issue":{"title":"  "}}}' ;;
+          *) exit 99 ;;
+        esac ;;
+      *' https://jira.example.invalid/rest/api/3/issue/ABC-123?fields=summary,description '*)
+        echo '{"fields":{"summary":"Jira API title","description":{"content":[{"text":"Jira context"}]}}}' ;;
+      *' https://example.invalid/page '*)
+        printf '<head><TITLE lang="en">Page\n title</TITLE></head>\n' ;;
+      *' https://example.invalid/no-title '*)
+        echo '<head></head>' ;;
+      *) exit 99 ;;
+    esac
+    ;;
+  wt)
+    [[ "$1" == -C ]]
+    cwd=$2
+    shift 2
+    case "$1" in
+      switch)
+        [[ "$2 $3 $4 $5" == '--create --no-cd --format=json --base' ]]
+        checkout="$FIXTURE_LOG/Worktrunk checkout"
+        git -C "$cwd" worktree add -qb "$7" "$checkout" "$6"
+        jq -cn --arg path "$checkout" --arg branch "$7" '{path:$path,branch:$branch}'
+        ;;
+      remove)
+        [[ "$2 $3 $4" == '--no-delete-branch --foreground --yes' ]]
+        git -C "$SOURCE_REPO" worktree remove -- "$cwd"
+        ;;
+      *) exit 99 ;;
+    esac
+    ;;
+  *) exit 99 ;;
+esac

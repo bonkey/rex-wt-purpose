@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PROJECT
+PROJECT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+scratch=${HORNED_SCRATCH:-"$PROJECT/.test-scratch"}
+mkdir -p "$scratch"
+scratch=$(cd "$scratch" && pwd -P)
+test_dir=$(mktemp -d "$scratch/check.XXXXXX")
+finish() {
+  local status=$?
+  if [[ "$status" != 0 ]]; then
+    printf 'Failed near line %s (status %s)\n' "$1" "$status" >&2
+    for log in "$test_dir"/home/.local/state/rex/rex-wt-purpose/scaffold.*; do
+      if [[ -f "$log" ]]; then cat "$log" >&2; fi
+    done
+    if [[ -f "$test_dir/rex.jsonl" ]]; then cat "$test_dir/rex.jsonl" >&2; fi
+  fi
+  rm -rf -- "$test_dir"
+}
+trap 'finish "$LINENO"' EXIT
+export TMPDIR="$test_dir"
+export HOME="$test_dir/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+mkdir -p "$HOME" "$test_dir/plugins" "$test_dir/bin"
+ln -s "$PROJECT" "$test_dir/plugins/rex-wt-purpose"
+ln -s "$PROJECT/tests/fixtures/rex" "$test_dir/bin/rex"
+for tool in jq git python3; do
+  ln -s "$(command -v "$tool")" "$test_dir/bin/$tool"
+done
+"${LUA_BIN:-lua}" "$PROJECT/tests/action.lua" "$test_dir/plugins" "$PROJECT/README.md"
+
+export PATH="$test_dir/bin:/usr/bin:/bin"
+export REX_BIN_DIR="$test_dir/bin"
+export FIXTURE_LOG="$test_dir" SOURCE_SESSION='session:01a10000-0000-7000-8000-000000000002'
+export UNRELATED_SESSION='session:01a10000-0000-7000-8000-000000000001'
+export PRIMARY_SESSION='session:01a10000-0000-7000-8000-000000000003'
+export NEW_SESSION='session:01a10000-0000-7000-8000-000000000004'
+export AGENT_BLOCK='block:01a10000-0000-7000-8000-000000000004'
+export CLEANUP_BLOCK='block:01a10000-0000-7000-8000-000000000005'
+export UNRELATED_REPO="$test_dir/unrelated" SOURCE_REPO="$test_dir/linked checkout"
+primary="$test_dir/primary repo's & project"
+mkdir -p "$UNRELATED_REPO"
+git init -q -b main "$primary"
+git -C "$primary" config user.name Tester
+git -C "$primary" config user.email tester@example.invalid
+printf '%s\n' source > "$primary/tracked"
+printf '%s\n' ignored > "$primary/.gitignore"
+git -C "$primary" add .
+git -C "$primary" commit -qm main
+git -C "$primary" worktree add -qb linked "$SOURCE_REPO" HEAD
+printf '%s\n' linked > "$SOURCE_REPO/linked-only"
+git -C "$SOURCE_REPO" add linked-only
+git -C "$SOURCE_REPO" commit -qm linked
+mkdir "$primary/subdir"
+ln -s "$primary/subdir" "$test_dir/primary alias"
+export PRIMARY_CWD="$test_dir/primary alias"
+export WTP_SOURCE_SESSION="$SOURCE_SESSION" WTP_SOURCE_BLOCK='block:01a10000-0000-7000-8000-000000000002'
+export WTP_BRANCH_PREFIX='feat/' WTP_SLUG_COMMAND=false
+
+label_file="$HOME/.local/state/rex/labels/$NEW_SESSION.json"
+mkdir -p "$(dirname "$label_file")"
+printf '%s\n' '{"purpose":"old","icon":{"glyph":null,"colors":[false,7]}}' > "$label_file"
+git -C "$primary" branch feat/rebuild-queue
+git -C "$primary" update-ref refs/remotes/origin/feat/rebuild-queue-2 HEAD
+
+run_worker() {
+  : > "$FIXTURE_LOG/rex.jsonl"
+  (cd "$SOURCE_REPO" && bash "$PROJECT/scaffold.sh" "$@")
+}
+
+run_worker 'Rebuild queue!' default '' true
+checkout=$(cat "$FIXTURE_LOG/worktree")
+[[ $(git -C "$checkout" branch --show-current) == feat/rebuild-queue-3 ]]
+[[ -f "$checkout/tracked" && ! -e "$checkout/linked-only" ]]
+jq -e '. == {"purpose":"Rebuild queue!","icon":{"glyph":null,"colors":[false,7]}}' "$label_file" >/dev/null
+jq -es --arg primary "$PRIMARY_SESSION" --arg session "$NEW_SESSION" '
+  map(select(.[0] == "new" or .[0] == "session" or .[0] == "wait" or .[0] == "run")) |
+  length == 2 and .[0][1] == "feat/rebuild-queue-3" and
+  .[1] == ["session","move",$session,"--after",$primary]
+' "$FIXTURE_LOG/rex.jsonl" >/dev/null
+printf '%s\n' 'PASS shell session, collisions, default base, placement and label merge'
+
+unset WTP_SLUG_COMMAND
+for fixture in swift gh curl; do ln -s "$PROJECT/tests/fixtures/provider" "$test_dir/bin/$fixture"; done
+export LINEAR_API_KEY=stub JIRA_USER=stub JIRA_API_TOKEN=stub
+
+MODEL_RESULT=slug WTP_BRANCH_PREFIX= run_worker 'Warm the cache' current '' true
+checkout=$(cat "$FIXTURE_LOG/worktree")
+[[ $(git -C "$checkout" branch --show-current) == fix-cache-warm-up ]]
+[[ -f "$checkout/linked-only" ]]
+grep -qF 'Purpose: Warm the cache' "$FIXTURE_LOG/model-prompt"
+printf '%s\n' 'PASS Swift slug subprocess, sanitization, empty prefix and current base'
+
+verify_url() {
+  local url=$1 expected_branch=$2 title=$3
+  run_worker "$url" default '' true
+  local checkout
+  checkout=$(cat "$FIXTURE_LOG/worktree")
+  [[ $(git -C "$checkout" branch --show-current) == "$expected_branch" ]]
+  jq -e --arg title "$title" '.purpose == $title' "$label_file" >/dev/null
+}
+verify_url 'https://linear.app/acme/issue/XY-99/ignore-this-title' 'feat/XY-99-linear-api-title' 'Linear API title'
+verify_url 'https://linear.app/acme/issue/XY-98/url-slug-fallback' 'feat/XY-98-url-slug-fallback' 'url slug fallback'
+verify_url 'https://jira.example.invalid/browse/ABC-123' 'feat/ABC-123-jira-api-title' 'Jira API title'
+verify_url 'https://github.com/acme/repo/issues/42' 'feat/42-github-issue-title' 'GitHub issue title'
+verify_url 'https://example.invalid/page' 'feat/page-title' 'Page title'
+if run_worker 'https://example.invalid/no-title' default '' true; then exit 1; fi
+jq -es 'all(.[0] != "new")' "$FIXTURE_LOG/rex.jsonl" >/dev/null
+printf '%s\n' 'PASS Linear, Jira, GitHub issue, and page titles and lookup failure'
+
+origin="$test_dir/pull origin.git"
+git init -q --bare "$origin"
+git -C "$SOURCE_REPO" push -q "$origin" HEAD:refs/pull/41/head
+git -C "$primary" remote add origin https://github.com/acme/repo.git
+git -C "$primary" config "url.file://$origin.insteadOf" https://github.com/acme/repo.git
+printf '' > "$FIXTURE_LOG/provider.jsonl"
+verify_url 'https://github.com/acme/repo/pull/41' 'review/feature' 'Pull request title'
+pr_path=$(cat "$FIXTURE_LOG/worktree")
+[[ -f "$pr_path/linked-only" ]]
+PR_TITLE= verify_url 'https://github.com/acme/repo/pull/41' 'review/feature' 'https://github.com/acme/repo/pull/41'
+[[ $(cat "$FIXTURE_LOG/worktree") == "$pr_path" ]]
+jq -es 'length == 2 and all(.[0] == "gh")' "$FIXTURE_LOG/provider.jsonl" >/dev/null
+printf '%s\n' 'PASS PR head fetch, checkout reuse, title fallback and slug bypass'
+
+export PRIMARY_SESSION=''
+CHECK_COMMAND=yes run_worker 'Check template' default \
+  'printf "%s\n" {{branch}} {{label}} {{path}}' false
+checkout=$(cat "$FIXTURE_LOG/worktree")
+[[ -d "$checkout" ]]
+[[ $(head -2 "$FIXTURE_LOG/agent") == $'feat/check-template\ncheck-template' ]]
+[[ $(tail -1 "$FIXTURE_LOG/agent") == "$checkout" ]]
+jq -es 'all(.[0] != "session" and .[0] != "wait" and .[0] != "run")' "$FIXTURE_LOG/rex.jsonl" >/dev/null
+printf '%s\n' 'PASS command arguments, missing primary session and disabled cleanup'
+
+verify_cleanup() {
+  local purpose=$1 expected=$2
+  rm -f "$FIXTURE_LOG/cleanup"
+  run_worker "$purpose" default 'agent --configured-argument' true
+  local checkout
+  checkout=$(cat "$FIXTURE_LOG/worktree")
+  git -C "$primary" show-ref --verify --quiet "refs/heads/$(jq -rs 'map(select(.[0] == "new"))[0][1]' "$FIXTURE_LOG/rex.jsonl")"
+  case $expected in
+    removed)
+      [[ ! -e "$checkout" ]]
+      [[ $(grep -oF '[Y/n]' "$FIXTURE_LOG/cleanup" | wc -l | tr -d ' ') == 1 ]]
+      jq -es --arg session "$NEW_SESSION" --arg block "$AGENT_BLOCK" '
+        map(select(.[0] == "wait" or .[0] == "run" or .[1] == "close")) |
+        length == 3 and
+        .[0] == ["wait","--json","-s",$session,$block] and .[1][0:4] == ["run","-s",$session,"-c"] and
+        .[2] == ["block","close","-s",$session,$block]
+      ' "$FIXTURE_LOG/rex.jsonl" >/dev/null ;;
+    declined)
+      [[ -d "$checkout" ]]
+      [[ $(grep -oF '[Y/n]' "$FIXTURE_LOG/cleanup" | wc -l | tr -d ' ') == 1 ]]
+      jq -es 'all(.[1] != "close")' "$FIXTURE_LOG/rex.jsonl" >/dev/null ;;
+    kept)
+      [[ -d "$checkout" && ! -e "$FIXTURE_LOG/cleanup" ]]
+      jq -es 'all(.[0] != "run" and .[1] != "close")' "$FIXTURE_LOG/rex.jsonl" >/dev/null ;;
+  esac
+}
+
+while IFS='|' read -r purpose expected wait_result answer dirty ignored; do
+  TIMEFORMAT="PASS $purpose (%Rs)"
+  time WAIT_RESULT="$wait_result" ANSWER="$answer" DIRTY="$dirty" IGNORED="$ignored" verify_cleanup "$purpose" "$expected"
+done <<'CASES'
+Default confirm|removed|success|default||yes
+Nonzero exit|removed|nonzero|yes||
+Decline cleanup|declined|success|no||
+Dismiss cleanup|declined|success|eof||
+Changed during confirmation|declined|success|change||
+Untracked changes|kept|success|yes|untracked|
+Unstaged changes|kept|success|yes|unstaged|
+Staged changes|kept|success|yes|staged|
+Failed wait|kept|failed|yes||
+Ambiguous wait|kept|ambiguous|yes||
+CASES
+
+printf '%s\n' '{"other":"retained"} {"invalid":true}' > "$label_file"
+cp "$label_file" "$test_dir/invalid-label"
+run_worker 'Invalid metadata' default 'agent' true
+cmp -s "$label_file" "$test_dir/invalid-label"
+[[ -d "$(cat "$FIXTURE_LOG/worktree")" ]]
+jq -es 'all(.[0] != "wait" and .[0] != "run")' "$FIXTURE_LOG/rex.jsonl" >/dev/null
+rm "$label_file"
+if START_FAIL=yes run_worker 'Launch failed' default '' true; then exit 1; fi
+[[ -d "$(cat "$FIXTURE_LOG/worktree")" && ! -e "$label_file" ]]
+jq -es 'any(.[0] == "run" and .[6] == "Worktree failed")' "$FIXTURE_LOG/rex.jsonl" >/dev/null
+printf '%s\n' 'PASS invalid metadata and launch failure preserve the checkout'
+
+ln -s "$PROJECT/tests/fixtures/provider" "$test_dir/bin/wt"
+TIMEFORMAT='PASS Worktrunk workflow (%Rs)'
+time verify_cleanup 'Worktrunk workflow' removed
+jq -es 'map(select(.[0] == "wt") | .[3]) == ["switch","remove"]' "$FIXTURE_LOG/provider.jsonl" >/dev/null
+printf '%s\n' 'PASS Worktrunk creation and branch-retaining removal'
+
+printf '%s\n' 'All Rex worktree tests passed.'

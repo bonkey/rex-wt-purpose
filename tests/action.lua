@@ -44,6 +44,13 @@ local exec = getmetatable(rex.exec).__call
 getmetatable(rex.exec).__call = function(_, ...) return exec(...) end
 
 local plugin = require("rex-wt-purpose")
+local docs = assert(io.open(arg[2], "r"))
+local binding = assert(docs:read("*a"):match('rex%.bind%("alt%+cmd%+shift%+n", "wt_purpose_create"%)'))
+docs:close()
+rex.bind = function(key, name)
+  assert(key == "alt+cmd+shift+n" and name == registered.name)
+end
+
 local ctx = { session_id = "session:source", block_id = "block:source" }
 local function run(purpose, choice, inside, args, opts, spawn_fails)
   calls = {}
@@ -54,6 +61,7 @@ local function run(purpose, choice, inside, args, opts, spawn_fails)
 end
 
 assert(run("  Repair checkout  ", "1", true))
+assert((loadstring or load)(binding))()
 assert(table.concat(calls, ",") == "pwd,git,input,pick,start")
 assert(state.opts.detach and state.opts.cwd == "/checkout space/subdir")
 assert(state.opts.env.WTP_SOURCE_SESSION == "session:source")

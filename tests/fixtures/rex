@@ -1,0 +1,64 @@
+#!/bin/bash
+set -eu
+jq -cn '$ARGS.positional' --args -- "$@" >> "$FIXTURE_LOG/rex.jsonl"
+case "$1 ${2:-}" in
+  'ls --json')
+    jq -cn --arg unrelated "$UNRELATED_SESSION" --arg source "$SOURCE_SESSION" --arg primary "$PRIMARY_SESSION" \
+      '{sessions: ([$unrelated, $source, $primary] | map(select(length > 0) | {session_id: ., label: "primary repo"}))}'
+    ;;
+  'block ls')
+    case "$4" in
+      "$UNRELATED_SESSION") echo 'block:01a10000-0000-7000-8000-000000000001' ;;
+      "$SOURCE_SESSION") echo 'block:01a10000-0000-7000-8000-000000000002' ;;
+      "$PRIMARY_SESSION") echo 'block:01a10000-0000-7000-8000-000000000003' ;;
+      "$NEW_SESSION") echo "$AGENT_BLOCK" ;;
+      *) exit 3 ;;
+    esac
+    ;;
+  'api call')
+    case "$4" in
+      "$UNRELATED_SESSION") dir=$UNRELATED_REPO ;;
+      "$SOURCE_SESSION") dir=$SOURCE_REPO ;;
+      "$PRIMARY_SESSION") dir=$PRIMARY_CWD ;;
+      *) exit 3 ;;
+    esac
+    jq -cn --arg cwd "$dir" '{pwd: $cwd}'
+    ;;
+  'session move'|'block close') ;;
+  new\ *)
+    printf '%s\n' "$4" > "$FIXTURE_LOG/worktree"
+    if [[ ${START_FAIL:-} == yes ]]; then exit 1; fi
+    if [[ ${DIRTY:-} == untracked ]]; then touch "$4/untracked"; fi
+    if [[ ${DIRTY:-} == unstaged ]]; then printf '%s\n' changed >> "$4/tracked"; fi
+    if [[ ${DIRTY:-} == staged ]]; then
+      printf '%s\n' changed >> "$4/tracked"
+      git -C "$4" add tracked
+    fi
+    if [[ ${IGNORED:-} == yes ]]; then touch "$4/ignored"; fi
+    shift 4
+    while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+    if [[ ${CHECK_COMMAND:-} == yes ]]; then
+      shift
+      (cd "$(cat "$FIXTURE_LOG/worktree")" && "$@") > "$FIXTURE_LOG/agent"
+    fi
+    jq -cn --arg session "$NEW_SESSION" '{session_id: $session, window_id: "window:01a10000-0000-7000-8000-000000000004"}'
+    ;;
+  'wait --json')
+    case "${WAIT_RESULT:-success}" in
+      success) echo '{"exit_code":0}' ;;
+      nonzero) echo '{"exit_code":2,"error":"exit status 2"}'; exit 2 ;;
+      failed) exit 3 ;;
+      ambiguous) echo '{"status":"closed"}'; exit 1 ;;
+      *) exit 98 ;;
+    esac
+    ;;
+  'run -s')
+    cwd=$5
+    shift
+    while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+    shift
+    if [[ "$cwd" != "$(cat "$FIXTURE_LOG/worktree")" ]]; then exit 0; fi
+    (cd "$cwd" && CHECKOUT_UNDER_TEST="$cwd" python3 "$PROJECT/tests/fixtures/cleanup_terminal.py" "$@") > "$FIXTURE_LOG/cleanup"
+    ;;
+  *) exit 99 ;;
+esac
