@@ -3,7 +3,7 @@ title: Verify the fetched PR head before reusing a branch
 id: 2026-12-03-acorn
 date: 2026-12-03
 areas: [git, scaffold]
-references: []
+references: [2026-12-03-ladle]
 tldr: The Git fallback opens a PR session only when the checkout matches the fetched PR commit.
 ---
 

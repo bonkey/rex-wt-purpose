@@ -135,6 +135,19 @@ JIRA_CASES
 
 verify_url 'https://github.com/acme/repo/issues/42' 'feat/42-github-issue-title' 'GitHub issue title'
 verify_url 'https://example.invalid/page' 'feat/page-title' 'Page title'
+verify_page_entities() {
+  PAGE_TITLE=$1 verify_url 'https://example.invalid/titled' "$3" "$2"
+  grep -qxF "Ticket title: $2" "$FIXTURE_LOG/model-prompt"
+}
+while IFS='|' read -r page_title decoded_title expected_branch; do
+  TIMEFORMAT="PASS page title entities in $page_title (%Rs)"
+  time verify_page_entities "$page_title" "$decoded_title" "$expected_branch"
+done <<'ENTITY_CASES'
+Foo &amp; Bar &#39;x&#39; &quot;y&quot; &mdash; z|Foo & Bar 'x' "y" — z|feat/foo-bar-x-y-z
+&lt;a&gt; &apos;b&apos;&nbsp;&ndash; c|<a> 'b' – c|feat/a-b-c
+Dash &#x2014; &#X41;&#8212;&#66; end|Dash — A—B end|feat/dash-a-b-end
+Once &amp;lt;b&amp;gt; &unknown; &#0; &#xD800;|Once &lt;b&gt; &unknown; &#0; &#xD800;|feat/once-lt-b-gt-unknown-0-xd800
+ENTITY_CASES
 if run_worker 'https://example.invalid/no-title' default '' true; then exit 1; fi
 jq -es 'all(.[0] != "new")' "$FIXTURE_LOG/rex.jsonl" >/dev/null
 printf '%s\n' 'PASS Linear, Jira, GitHub issue, and page titles and lookup failure'
@@ -166,6 +179,19 @@ TIMEFORMAT='PASS stale linked PR checkout (%Rs)'
 time reject_pr_conflict
 [[ $(git -C "$pr_path" log -1 --format=%s HEAD) == linked ]] || exit 1
 [[ $(git -C "$pr_path" branch --show-current) == review/feature ]] || exit 1
+
+reject_primary_pr_branch() {
+  if PR_BRANCH=main run_worker 'https://github.com/acme/repo/pull/41' default '' true; then return 1; fi
+  jq -es 'all(.[0] != "new") and any(.[0] == "run" and (.[-2] | contains("checked out in the primary checkout")))' \
+    "$FIXTURE_LOG/rex.jsonl" >/dev/null
+}
+git -C "$primary" push -q "$origin" +main:refs/pull/41/head
+primary_head=$(git -C "$primary" rev-parse main)
+TIMEFORMAT='PASS PR branch checked out in the primary checkout (%Rs)'
+time reject_primary_pr_branch
+[[ $(git -C "$primary" symbolic-ref HEAD) == refs/heads/main ]] || exit 1
+[[ $(git -C "$primary" rev-parse main) == "$primary_head" ]] || exit 1
+[[ -z $(git -C "$primary" status --porcelain) ]] || exit 1
 
 export PRIMARY_SESSION=''
 CHECK_COMMAND=yes run_worker 'Check template' default \

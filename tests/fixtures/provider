@@ -13,7 +13,8 @@ case "$name" in
       'issue https://github.com/acme/repo/issues/42')
         echo '{"title":"GitHub issue title","body":"Issue context"}' ;;
       'pr https://github.com/acme/repo/pull/41')
-        jq -cn --arg title "${PR_TITLE-Pull request title}" '{title:$title, headRefName:"review/feature"}' ;;
+        jq -cn --arg title "${PR_TITLE-Pull request title}" --arg branch "${PR_BRANCH-review/feature}" \
+          '{title:$title, headRefName:$branch}' ;;
       *) exit 99 ;;
     esac
     ;;
@@ -29,6 +30,8 @@ case "$name" in
         echo '{"fields":{"summary":"Jira API title","description":{"content":[{"text":"Jira context"}]}}}' ;;
       *' https://example.invalid/page '*)
         printf '<head><TITLE lang="en">Page\n title</TITLE></head>\n' ;;
+      *' https://example.invalid/titled '*)
+        printf '<head><title>%s</title></head>\n' "$PAGE_TITLE" ;;
       *' https://example.invalid/no-title '*)
         echo '<head></head>' ;;
       *) exit 99 ;;
