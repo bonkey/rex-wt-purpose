@@ -58,6 +58,53 @@ trim_title() {
   printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
 }
 
+# Print a Unicode code point as UTF-8. Rejects NUL, surrogates, and values past U+10FFFF.
+utf8_char() {
+  local code=$1 bytes
+  if (( code < 1 || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF )); then
+    return 1
+  elif (( code < 0x80 )); then
+    bytes=$(printf '\\%03o' "$code")
+  elif (( code < 0x800 )); then
+    bytes=$(printf '\\%03o\\%03o' $((0xC0 | code >> 6)) $((0x80 | (code & 0x3F))))
+  elif (( code < 0x10000 )); then
+    bytes=$(printf '\\%03o\\%03o\\%03o' $((0xE0 | code >> 12)) \
+      $((0x80 | (code >> 6 & 0x3F))) $((0x80 | (code & 0x3F))))
+  else
+    bytes=$(printf '\\%03o\\%03o\\%03o\\%03o' $((0xF0 | code >> 18)) \
+      $((0x80 | (code >> 12 & 0x3F))) $((0x80 | (code >> 6 & 0x3F))) $((0x80 | (code & 0x3F))))
+  fi
+  printf "$bytes"
+}
+
+# Decode HTML entities in one left-to-right pass, so `&amp;lt;` yields `&lt;`.
+# Unknown or invalid entities stay as written.
+decode_entities() {
+  local rest=$1 out='' entity name decoded
+  local pattern='&(#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]+);'
+  while [[ "$rest" =~ $pattern ]]; do
+    entity=${BASH_REMATCH[0]}
+    name=${BASH_REMATCH[1]}
+    out+=${rest%%"$entity"*}
+    rest=${rest#*"$entity"}
+    case $name in
+      amp) decoded='&' ;;
+      lt) decoded='<' ;;
+      gt) decoded='>' ;;
+      quot) decoded='"' ;;
+      apos) decoded="'" ;;
+      nbsp) decoded=' ' ;;
+      mdash) decoded='—' ;;
+      ndash) decoded='–' ;;
+      '#x'* | '#X'*) decoded=$(utf8_char $((16#${name:2}))) || decoded=$entity ;;
+      '#'*) decoded=$(utf8_char $((10#${name:1}))) || decoded=$entity ;;
+      *) decoded=$entity ;;
+    esac
+    out+=$decoded
+  done
+  printf '%s' "$out$rest"
+}
+
 json_string() { jq -r "$2 | strings" 2>/dev/null <<<"$1"; }
 
 ticket_id= ticket_title= ticket_body= pr_url= pr_branch= pr_repo= pr_head= missing_title=
@@ -117,6 +164,7 @@ resolve_url() {
       awk 'BEGIN {RS="<"} tolower($0) ~ /^title([[:space:]][^>]*)?>/ && !found {
         sub(/^[^>]*>/, ""); print; found=1
       }') || ticket_title=''
+    ticket_title=$(decode_entities "$ticket_title")
   fi
   ticket_title=$(trim_title "$ticket_title")
 }
@@ -232,6 +280,8 @@ create_checkout() {
     if [[ -n "$pr_url" ]]; then
       fetch_pr_branch
       path=$(worktree_path "$branch") || path=
+      [[ -z "$path" || "$(canonical_path "$path")" != "$primary" ]] ||
+        fail "The pull request branch $branch is checked out in the primary checkout. Switch the primary checkout to another branch and retry."
     fi
     if [[ -z "$path" ]]; then
       path="$primary.${branch//\//-}"
