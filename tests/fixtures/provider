@@ -4,7 +4,7 @@ name=${0##*/}
 jq -cn '$ARGS.positional' --args -- "$name" "$@" >> "$FIXTURE_LOG/provider.jsonl"
 case "$name" in
   swift)
-    [[ "$1" == "$PROJECT/slug.swift" ]]
+    [[ "$1" == "$PROJECT/slug.swift" ]] || exit 97
     cat > "$FIXTURE_LOG/model-prompt"
     if [[ ${MODEL_RESULT:-none} == slug ]]; then echo '  Fix Cache / Warm Up! '; else exit 2; fi
     ;;
@@ -35,18 +35,18 @@ case "$name" in
     esac
     ;;
   wt)
-    [[ "$1" == -C ]]
+    [[ "$1" == -C ]] || exit 97
     cwd=$2
     shift 2
     case "$1" in
       switch)
-        [[ "$2 $3 $4 $5" == '--create --no-cd --format=json --base' ]]
+        [[ "$2 $3 $4 $5" == '--create --no-cd --format=json --base' ]] || exit 97
         checkout="$FIXTURE_LOG/Worktrunk checkout"
         git -C "$cwd" worktree add -qb "$7" "$checkout" "$6"
         jq -cn --arg path "$checkout" --arg branch "$7" '{path:$path,branch:$branch}'
         ;;
       remove)
-        [[ "$*" == 'remove --no-delete-branch --foreground' && ! -t 0 ]]
+        [[ "$*" == 'remove --no-delete-branch --foreground' && ! -t 0 ]] || exit 97
         if [[ ${WT_REQUIRE_APPROVAL:-} == yes ]]; then
           echo 'Cannot prompt for approval in non-interactive environment' >&2
           exit 1

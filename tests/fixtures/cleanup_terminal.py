@@ -14,6 +14,7 @@ flags[3] &= ~termios.ECHO
 termios.tcsetattr(fd, termios.TCSANOW, flags)
 answer = os.environ.get("ANSWER", "yes")
 seen = b""
+acknowledged = False
 while True:
     try:
         chunk = os.read(fd, 4096)
@@ -29,8 +30,13 @@ while True:
         if answer == "change":
             with open(os.path.join(os.environ["CHECKOUT_UNDER_TEST"], "tracked"), "a") as file:
                 file.write("changed while waiting\n")
-        os.write(fd, {"eof": b"\x04", "default": b"\n"}.get(answer, answer.encode() + b"\n"))
+        os.write(fd, {"eof": b"\x04", "default": b"\n", "change": b"\n"}.get(answer, answer.encode() + b"\n"))
         answer = None
+    if b"Press any key to close." in seen and not acknowledged:
+        if os.waitpid(pid, os.WNOHANG) == (0, 0):
+            sys.stdout.buffer.write(b"\n[waited for key]\n")
+        os.write(fd, b"k")
+        acknowledged = True
 os.close(fd)
 _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))

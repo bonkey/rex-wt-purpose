@@ -38,6 +38,14 @@ session=$7
 agent_block=$8
 log=$9
 
+# The cleanup block closes when this script exits. Keep each message that
+# follows a confirmation on screen until the user dismisses it.
+keep_message() {
+  printf '%s\n' "$1"
+  IFS= read -r -s -n 1 -p 'Press any key to close.' _ || true
+  printf '\n'
+}
+
 clean || exit 0
 ignored=$(git -C "$checkout" ls-files --others --ignored --exclude-standard --directory) || exit 0
 note=
@@ -46,8 +54,8 @@ printf 'Remove worktree %q%s, keep branch %q? [Y/n] ' "$checkout" "$note" "$bran
 IFS= read -r answer || exit 0
 case $answer in ""|[Yy]*) ;; *) exit 0 ;; esac
 
-clean || { printf 'The worktree changed. Keeping it.\n'; exit 0; }
-cd -- "$primary" || exit 1
+clean || { keep_message 'The worktree changed. Keeping it.'; exit 0; }
+cd -- "$primary" || { keep_message 'Could not enter the primary checkout. Keeping the worktree.'; exit 1; }
 if command -v wt >/dev/null; then
   # The checkout path is already verified. Target the current worktree from that path
   # so a similarly named branch cannot shadow it.
@@ -57,7 +65,7 @@ else
   remove=(git worktree remove -- "$checkout")
 fi
 if ! "${remove[@]}" </dev/null >>"$log" 2>&1; then
-  printf 'Could not remove the worktree. See %s\n' "$log"
+  keep_message "Could not remove the worktree. See $log"
   exit 1
 fi
 

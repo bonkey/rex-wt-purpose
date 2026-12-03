@@ -219,6 +219,12 @@ create_checkout() {
     else
       result=$(wt -C "$PWD" switch --create --no-cd --format=json --base "$base" "$branch" </dev/null 2>>"$log") ||
         fail 'Worktrunk could not create the worktree.'
+      # Git makes a branch started from a remote-tracking ref track it. The new
+      # branch has its own name, so it must not push to or pull from the base.
+      if git config --get "branch.$branch.merge" >/dev/null; then
+        git branch --unset-upstream -- "$branch" >>"$log" 2>&1 ||
+          warn 'Could not remove the upstream Git set from the base branch.'
+      fi
     fi
     path=$(json_string "$result" '.path')
     [[ -n "$path" ]] || path=$(worktree_path "$branch")
@@ -239,7 +245,7 @@ create_checkout() {
         git worktree add -- "$next_path" "$branch" >>"$log" 2>&1 ||
           fail 'Git could not check out the pull request branch.'
       else
-        git worktree add -b "$branch" -- "$next_path" "$base" >>"$log" 2>&1 ||
+        git worktree add --no-track -b "$branch" -- "$next_path" "$base" >>"$log" 2>&1 ||
           fail 'Git could not create the worktree.'
       fi
       path=$next_path

@@ -7,7 +7,7 @@ case "$1 ${2:-}" in
       '{sessions: ([$unrelated, $source, $primary] | map(select(length > 0) | {session_id: ., label: "primary repo"}))}'
     ;;
   'block ls')
-    [[ "$4" == "$NEW_SESSION" ]]
+    [[ "$4" == "$NEW_SESSION" ]] || exit 97
     echo "$AGENT_BLOCK"
     ;;
   'api call')
@@ -19,7 +19,7 @@ case "$1 ${2:-}" in
         *) exit 3 ;;
       esac
     else
-      [[ "$5" == com.superlogical.terminal.pwd ]]
+      [[ "$5" == com.superlogical.terminal.pwd ]] || exit 97
       case "$4" in
         "$UNRELATED_SESSION") jq -cn --arg cwd "$UNRELATED_REPO" '{pwd: $cwd}' ;;
         "$SOURCE_SESSION") jq -cn --arg cwd "$SOURCE_REPO" '{pwd: $cwd}' ;;
