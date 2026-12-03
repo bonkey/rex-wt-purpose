@@ -7,22 +7,27 @@ case "$1 ${2:-}" in
       '{sessions: ([$unrelated, $source, $primary] | map(select(length > 0) | {session_id: ., label: "primary repo"}))}'
     ;;
   'block ls')
-    case "$4" in
-      "$UNRELATED_SESSION") echo 'block:01a10000-0000-7000-8000-000000000001' ;;
-      "$SOURCE_SESSION") echo 'block:01a10000-0000-7000-8000-000000000002' ;;
-      "$PRIMARY_SESSION") echo 'block:01a10000-0000-7000-8000-000000000003' ;;
-      "$NEW_SESSION") echo "$AGENT_BLOCK" ;;
-      *) exit 3 ;;
-    esac
+    [[ "$4" == "$NEW_SESSION" ]]
+    echo "$AGENT_BLOCK"
     ;;
   'api call')
-    case "$4" in
-      "$UNRELATED_SESSION") dir=$UNRELATED_REPO ;;
-      "$SOURCE_SESSION") dir=$SOURCE_REPO ;;
-      "$PRIMARY_SESSION") dir=$PRIMARY_CWD ;;
-      *) exit 3 ;;
-    esac
-    jq -cn --arg cwd "$dir" '{pwd: $cwd}'
+    if [[ "$5" == session.list_blocks ]]; then
+      case "$4" in
+        "$UNRELATED_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000001"}]}' ;;
+        "$SOURCE_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000002"}]}' ;;
+        "$PRIMARY_SESSION") echo '{"blocks":[{"block_id":"block:01a10000-0000-7000-8000-000000000003"}]}' ;;
+        *) exit 3 ;;
+      esac
+    else
+      [[ "$5" == com.superlogical.terminal.pwd ]]
+      case "$4" in
+        "$UNRELATED_SESSION") jq -cn --arg cwd "$UNRELATED_REPO" '{pwd: $cwd}' ;;
+        "$SOURCE_SESSION") jq -cn --arg cwd "$SOURCE_REPO" '{pwd: $cwd}' ;;
+        "$PRIMARY_SESSION")
+          jq -cn --arg cwd "$PRIMARY_CWD" '{pwd: ("file://localhost" + ($cwd | @uri | gsub("%2F"; "/")))}' ;;
+        *) exit 3 ;;
+      esac
+    fi
     ;;
   'session move'|'block close') ;;
   new\ *)

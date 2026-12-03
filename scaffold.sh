@@ -257,7 +257,7 @@ primary_session() {
   sessions=$("$rex" ls --json 2>>"$log") || return 1
   while IFS= read -r session; do
     full_id session "$session" || continue
-    blocks=$("$rex" block ls -s "$session" -q --short=false 2>>"$log") || continue
+    blocks=$("$rex" api call -s "$session" session.list_blocks 2>>"$log") || continue
     while IFS= read -r block; do
       full_id block "$block" || continue
       cwd=$(terminal_path "$session" "$block") || continue
@@ -266,7 +266,7 @@ primary_session() {
         printf '%s\n' "$session"
         return
       fi
-    done <<< "$blocks"
+    done < <(json_string "$blocks" '.blocks[].block_id')
   done < <(json_string "$sessions" '.sessions[].session_id')
   return 1
 }

@@ -3,10 +3,10 @@ set -euo pipefail
 
 export PROJECT
 PROJECT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-scratch=${HORNED_SCRATCH:-"$PROJECT/.test-scratch"}
+scratch=${HORNED_SCRATCH:-"$PROJECT"}
 mkdir -p "$scratch"
 scratch=$(cd "$scratch" && pwd -P)
-test_dir=$(mktemp -d "$scratch/check.XXXXXX")
+test_dir=$(mktemp -d "$scratch/.rex-wt-purpose-check.XXXXXX")
 finish() {
   local status=$?
   if [[ "$status" != 0 ]]; then
