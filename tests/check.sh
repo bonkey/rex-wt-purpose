@@ -6,7 +6,6 @@ PROJECT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 scratch=${HORNED_SCRATCH:-"$PROJECT"}
 mkdir -p "$scratch"
 scratch=$(cd "$scratch" && pwd -P)
-test_dir=$(mktemp -d "$scratch/.rex-wt-purpose-check.XXXXXX")
 # Resolve a real Python interpreter before HOME and PATH become hermetic. On a
 # mise host `command -v python3` is a shim to the mise binary; linking that into
 # the test PATH makes the cleanup terminal load the host's mise config, which
@@ -29,6 +28,7 @@ if ! real_python3=$(resolve_python3); then
   printf 'Could not find a real python3 interpreter (is only a mise shim available?)\n' >&2
   exit 1
 fi
+test_dir=$(mktemp -d "$scratch/.rex-wt-purpose-check.XXXXXX")
 finish() {
   local status=$?
   if [[ "$status" != 0 ]]; then
