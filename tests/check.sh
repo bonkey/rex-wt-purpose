@@ -47,7 +47,21 @@ mkdir -p "$HOME" "$test_dir/plugins" "$test_dir/bin"
 ln -s "$PROJECT" "$test_dir/plugins/rex-wt-purpose"
 ln -s "$PROJECT/tests/fixtures/rex" "$test_dir/bin/rex"
 for tool in jq git; do
-  ln -s "$(command -v "$tool")" "$test_dir/bin/$tool"
+  # Prefer a real system binary: on a mise host `command -v` yields a shim that
+  # runs mise, which fails on an untrusted host config.
+  if [[ -x /usr/bin/$tool ]]; then
+    resolved=/usr/bin/$tool
+  else
+    resolved=$(command -v "$tool") || {
+      printf 'Cannot resolve %s for the test harness\n' "$tool" >&2
+      exit 1
+    }
+  fi
+  if [[ $(basename "$(readlink -f "$resolved")") == mise ]]; then
+    printf 'Refusing %s: %s is a mise shim; link a real binary instead\n' "$tool" "$resolved" >&2
+    exit 1
+  fi
+  ln -s "$resolved" "$test_dir/bin/$tool"
 done
 ln -s "$real_python3" "$test_dir/bin/python3"
 "${LUA_BIN:-lua}" "$PROJECT/tests/action.lua" "$test_dir/plugins" "$PROJECT/README.md"
